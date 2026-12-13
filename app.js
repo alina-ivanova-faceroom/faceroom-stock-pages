@@ -3,6 +3,25 @@ const $ = (id) => document.getElementById(id);
 const fmt = new Intl.NumberFormat("ru-RU", {maximumFractionDigits: 2});
 const money = new Intl.NumberFormat("ru-RU", {style:"currency",currency:"RUB",minimumFractionDigits:0,maximumFractionDigits:2});
 const dateFmt = new Intl.DateTimeFormat("ru-RU", {timeZone:"Europe/Moscow",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const fullDateFmt = new Intl.DateTimeFormat("ru-RU", {timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"});
+function reportFreshness(report, now=Date.now()) {
+  const snapshot=Date.parse(report.updatedAt), completed=Date.parse(report.completedAt||report.updatedAt);
+  if (!Number.isFinite(snapshot)||!Number.isFinite(completed)) return {stale:true,reason:"unknown",snapshot,completed};
+  if (snapshot>now+300000||completed>now+300000) return {stale:true,reason:"clock",snapshot,completed};
+  const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(now));
+  const part=type=>parts.find(p=>p.type===type).value;
+  const day=`${part("year")}-${part("month")}-${part("day")}`;
+  const due=Date.parse(day+"T06:00:00+03:00"), deadline=Date.parse(day+"T08:00:00+03:00");
+  return {stale:!report.demo&&(now-snapshot>26*3600000||(now>=deadline&&snapshot<due)),reason:"old",snapshot,completed};
+}
+function renderFreshness() {
+  if (!data) return;
+  const status=reportFreshness(data), banner=$("stale-banner");
+  const stamp=value=>Number.isFinite(value)?fullDateFmt.format(new Date(value))+" МСК":"дата неизвестна";
+  $("updated").textContent="Расчёт завершён: "+stamp(status.completed)+" · сбор начат: "+stamp(status.snapshot);
+  banner.hidden=!status.stale;
+  banner.textContent=status.reason==="unknown"?"Не удалось определить дату данных. Проверьте обновление отчёта.":status.reason==="clock"?"Дата данных находится в будущем. Проверьте часы устройства и дату отчёта.":"Данные на этой странице устарели. Последнее завершение расчёта: "+stamp(status.completed)+". Обновите страницу; если дата не изменилась, проверьте GitHub Actions.";
+}
 const bytes = (s) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 let data = null, tab = "orders", page = 0, sortKey = "order", descending = true;
 let turnoverKeys = new Set();
@@ -286,8 +305,7 @@ function openDashboard(payload){
   filters.abcClass.setOptions(["A","B","C","Вне ABC"],["A","B","C","Вне ABC"]);
   filters.category.setOptions(data.orders.map(r=>r.category||""),[...new Set(data.orders.map(r=>r.category||""))]);
   const months=[...(data.months||new Set(data.cost.map(r=>r.month)))].sort().reverse();filters.month.setOptions(months,months.slice(0,1));
-  $("demo-banner").hidden=!data.demo;$("stale-banner").hidden=(Date.now()-new Date(data.updatedAt).getTime())<=8*86400000;
-  $("updated").textContent="Срез: "+dateFmt.format(new Date(data.updatedAt))+" МСК";
+  $("demo-banner").hidden=!data.demo;renderFreshness();
   $("order-count").textContent=data.orders.length;costView="detail";$("search").value="";
   abcView="ranking";abcMetric="revenue";abcPeriod=data.periods?.abc?.default||"90d";$("abc-metric").value=abcMetric;
   const abcAvailable=Array.isArray(data.abc);for(const button of document.querySelectorAll('[data-tab="abc"],[data-guide="abc"]'))button.hidden=!abcAvailable;
@@ -326,3 +344,6 @@ $("prev").onclick=()=>{page--;render();};$("next").onclick=()=>{page++;render();
 $("download-excel").onclick=()=>save("FaceRoom-склад-"+data.updatedAt.slice(0,10)+".xlsx",bytes(data.excel),"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
 $("download-csv").onclick=()=>{const escape=value=>{let text=String(value??"");if(typeof value!=="number"&&/^[\s]*[=+@\-\t\r]/.test(text))text="'"+text;return '"'+text.replace(/"/g,'""')+'"';};const lines=[activeFields.map(([,label])=>escape(label)).join(";"),...visibleRows.map(row=>activeFields.map(([key])=>escape((tab==="abc"&&/^m\d{4}-\d{2}$/.test(key))||(row.kind==="Расходники"&&quantityKey(key))?numberText(row[key],key,row):row[key]===null?(key==="days"&&(tab==="turnover"||hasTurnover(row))?"∞":""):row[key])).join(";"))];save("FaceRoom-"+tab+(tab==="cost"&&costView==="dynamics"?"-dynamics":tab==="abc"?"-"+abcMetric+"-"+abcPeriod+"-"+abcView:"")+".csv","\uFEFF"+lines.join("\r\n"),"text/csv;charset=utf-8");};
 $("logout").onclick=()=>{if($("calculation-info").open)$("calculation-info").close();document.body.classList.remove("method-open");data=null;turnoverKeys.clear();visibleRows=[];metricValues=[];activeFields=[];closeFilters();for(const filter of Object.values(filters))filter.setOptions([],[]);for(const id of ["tbody","thead","metrics","cost-chart","calculation-body","calculation-meta"])$(id).replaceChildren();$("dashboard").hidden=true;$("login").hidden=false;$("password").value="";$("password").type="password";$("reveal").textContent="Показать";$("login-error").textContent="";$("password").focus();};
+
+setInterval(()=>{if(data)renderFreshness();},60000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&data)renderFreshness();});
