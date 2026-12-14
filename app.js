@@ -11,7 +11,8 @@ function reportFreshness(report, now=Date.now()) {
   const parts=new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Moscow",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date(now));
   const part=type=>parts.find(p=>p.type===type).value;
   const day=`${part("year")}-${part("month")}-${part("day")}`;
-  const due=Date.parse(day+"T06:00:00+03:00"), deadline=Date.parse(day+"T08:00:00+03:00");
+  const migrated=day>="2026-12-15";
+  const due=Date.parse(day+(migrated?"T05:37:00+03:00":"T06:00:00+03:00")), deadline=Date.parse(day+(migrated?"T08:13:00+03:00":"T08:00:00+03:00"));
   return {stale:!report.demo&&(now-snapshot>26*3600000||(now>=deadline&&snapshot<due)),reason:"old",snapshot,completed};
 }
 function renderFreshness() {
